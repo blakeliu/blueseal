@@ -1,0 +1,95 @@
+# ==============================================================================
+# Build & Output Directories
+# ==============================================================================
+build/
+build_aarch64/
+output/
+bin/
+lib/
+out/
+x64/
+x86/
+[Dd]ebug/
+[Rr]elease/
+
+# ==============================================================================
+# CMake Artifacts
+# ==============================================================================
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+Testing/
+Makefile
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CTestTestfile.cmake
+CMakeUserPresets.json
+
+# ==============================================================================
+# Visual Studio / MSVC Temporary & User Files
+# ==============================================================================
+.vs/
+*.user
+*.suo
+*.VC.db
+*.opendb
+*.vcxproj.user
+*.vcxproj.filters.user
+*.sln.docstates
+
+# Compiled binaries and intermediate files
+*.obj
+*.o
+*.tlog
+*.idb
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+
+# ==============================================================================
+# VS Code (Keep useful launch/tasks configurations)
+# ==============================================================================
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/settings.json
+
+# ==============================================================================
+# Demo Output & Temporary Artifacts
+# ==============================================================================
+assert/*_result.*
+
+# ==============================================================================
+# OS Generated Files
+# ==============================================================================
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+third_doc
+
+3rdparty
+
+# Python Environment & Cache
+.venv/
+__pyc_cache__/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build_py/
+
+# Training and Export Artifacts
+runs/
+*.onnx
+*.rknn
+*.engine
+calibration_data/
+dataset.txt
+
+data/

@@ -1,0 +1,32 @@
+# YOLO26s training configuration for AIResQ defect / person detection
+model: weights/yolo26s.pt
+data: data/AIResQ_crop/data.yaml
+project: runs/det
+name: yolo26s_airesq
+
+# Training Budget
+epochs: 10
+patience: 5
+imgsz: 640
+batch: 16
+device: "0"
+workers: 8
+
+# Optimization
+optimizer: auto
+lr0: 0.01
+lrf: 0.01
+weight_decay: 0.0005
+warmup_epochs: 3.0
+
+# Loss Gains
+box: 7.5
+cls: 0.5
+dfl: 1.5
+
+# Validation & Checkpoints
+val: true
+save: true
+save_period: 10
+plots: true
+verbose: true

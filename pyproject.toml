@@ -1,0 +1,76 @@
+[project]
+name = "blueseal"
+version = "0.1.0"
+description = "Furniture paint defect detection pipeline with YOLO26 and Rockchip RKNN deployment"
+readme = "README.md"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "torch==2.4.0",
+    "torchvision==0.19.0",
+    "ultralytics>=8.4.159",
+    "numpy>=1.24.0,<=1.26.4",
+    "opencv-python>=4.8.0",
+    "pyyaml>=6.0",
+    "tqdm>=4.65.0",
+    "onnx==1.16.1",
+    "onnxruntime>=1.17.0",
+    "onnxslim>=0.1.82",
+    "setuptools>=65.0.0,<70.0.0",
+    "rknn-toolkit2==2.5.0",
+    "patched-yolo-infer>=1.3.10",
+    "ruff>=0.17.0",
+]
+
+[project.scripts]
+blueseal-train = "src.det.train:main"
+blueseal-val = "src.det.val:main"
+blueseal-predict = "src.det.predict:main"
+blueseal-export = "src.det.export_onnx:main"
+blueseal-rknn = "src.det.convert_rknn:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and python_version == '3.10'"]
+
+[tool.uv.sources]
+rknn-toolkit2 = { path = "3rdparty/wheels/rknn_toolkit2-2.5.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl" }
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+exclude = [
+    ".git",
+    ".venv",
+    "3rdparty",
+    "third_doc",
+    "runs",
+    "data",
+    "model",
+    "weights",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # line too long (handled by formatter)
+    "E402",  # module level import not at top of file (needed for sys.path.insert bootstrap)
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
