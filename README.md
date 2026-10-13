@@ -256,6 +256,9 @@ scp build_aarch64/deploy_rk3588.tar.gz orangepi@<board-ip>:~/
 ssh orangepi@<board-ip> 'tar -xzf deploy_rk3588.tar.gz && cd deploy_rk3588 && ./run_demo.sh'
 ```
 
+> 详细的板端驱动检查、环境更新、NPU 性能定频及测试指南请参阅 [deploy.md](file:///home/tf/PycharmProjects/munitions/blueseal/deploy.md)。
+
+
 ### 4.5 Python 与 C++17 精度对齐验证 (Verification)
 
 项目提供了全自动精度对齐验证脚本 [tools/verify_cpp_vs_python.py](file:///home/tf/PycharmProjects/munitions/blueseal/tools/verify_cpp_vs_python.py)，对高分辨率大图执行 Python 原版与 C++17 滑窗切片推理的逐框比对：
