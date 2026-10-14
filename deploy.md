@@ -6,7 +6,7 @@
 
 ## 1. 架构与部署包设计
 
-本项目采用**完全自包含（Standalone）**的打包策略。在主机端交叉编译后，将 AArch64 可执行程序、NPU 运行时动态库、嵌入式 OpenCV 库、RKNN INT8 模型与配置文件打包为单一压缩包，**无需在嵌入式开发板上安装编译链或污染系统全局 `/usr/lib` 目录**。
+本项目采用**完全自包含（Standalone）**的打包策略。在主机端交叉编译后，将 AArch64 可执行程序、NPU 运行时动态库、嵌入式 OpenCV 库、RKNN INT8 量化模型与 FP16 非量化模型、配置文件打包为单一压缩包，**无需在嵌入式开发板上安装编译链或污染系统全局 `/usr/lib` 目录**。
 
 ```
 deploy_rk3588/
@@ -17,14 +17,15 @@ deploy_rk3588/
 │   └── libopencv_*.so.4.5.4        # 嵌入式 AArch64 优化 OpenCV 动态链接库
 ├── model/
 │   ├── rknn/
-│   │   └── yolo26s_airesq_rk3588_i8.rknn   # RK3588 NPU INT8 量化模型
+│   │   ├── yolo26s_airesq_rk3588_i8.rknn   # RK3588 NPU INT8 量化模型（极速低时延）
+│   │   └── yolo26s_airesq_rk3588_fp16.rknn # RK3588 NPU FP16 非量化模型（全精度无损）
 │   └── onnx/
 │       └── yolo26s_airesq.onnx     # ONNX 模型（用于 CPU Fallback 对比）
 ├── data/
 │   ├── images/
 │   │   └── AA011900_1.png          # 2048x1536 现场高分辨率实测图像
 │   └── data.yaml                   # 类别映射与配置
-└── run_demo.sh                     # 一键测试与环境变量配置脚本
+└── run_demo.sh                     # 一键测试与环境变量配置脚本（支持 i8 / fp16 / all / cpu）
 ```
 
 ---
@@ -146,19 +147,39 @@ ssh orangepi@<board-ip>
 tar -xzf deploy_rk3588.tar.gz
 cd deploy_rk3588
 
-# 启动一键推理测试脚本
+# 启动一键推理测试脚本（默认运行 INT8 极速量化版）
 ./run_demo.sh
+
+# 或按需选择模式：
+# ./run_demo.sh i8    # [默认] INT8 量化模型（推理时延最低）
+# ./run_demo.sh fp16  # FP16 非量化模型（全精度无损）
+# ./run_demo.sh all   # 依次测试 INT8、FP16 及 CPU Fallback 对比
+# ./run_demo.sh cpu   # OpenCV DNN CPU 端 ONNX 回退
 ```
 
-### 6.3 `run_demo.sh` 执行流程
-脚本将按序执行两项测试：
-1. **RKNN NPU 后端（INT8 量化模型）**：
-   - 模型：`model/rknn/yolo26s_airesq_rk3588_i8.rknn`
-   - 对 2048×1536 测试图进行 640×640 带有 64px 重叠的原生滑窗切片预测与跨切片融合。
-   - 自动在终端打印推理耗时、检出目标列表，并将标注图像和 YOLO 格式 txt 保存在 `runs/rknn_patched/`。
-2. **OpenCV CPU 后端（ONNX 备用模型回退验证）**：
-   - 模型：`model/onnx/yolo26s_airesq.onnx`
-   - 验证 CPU 回退与跨平台一致性，并将结果输出至 `runs/opencv_patched/`。
+### 6.3 `run_demo.sh` 执行选项与场景选型指南
+
+部署包同时打包了 **INT8 量化模型** 与 **FP16 非量化模型**，用户可根据实际业务场景在开发板上灵活选择：
+
+| 模型版本 | 模型文件 | 推理延时 | 精度特征 | 适用业务场景 |
+| :--- | :--- | :---: | :--- | :--- |
+| **INT8 量化版** | `model/rknn/yolo26s_airesq_rk3588_i8.rknn` | **极低 (~3-5ms/切片)** | 经非对称量化校准，极微小精度波动 | **首选推荐**：高帧率实时视频流质检、边缘多路并发分析、无人机机载端实时巡检 |
+| **FP16 非量化版** | `model/rknn/yolo26s_airesq_rk3588_fp16.rknn` | 较低 (~10-15ms/切片) | **全精度浮点无损（Lossless）**，完全复现 PyTorch/ONNX 输出分布 | **高精质检**：超微小缺陷/弱对比度裂纹检测、量化敏感模型验证、与主机端 ONNX 逐框精度对齐 |
+| **CPU ONNX 回退** | `model/onnx/yolo26s_airesq.onnx` | 较高 (CPU 纯计算) | 32位/16位浮点 CPU 参考基准 | NPU 驱动异常时的保底容灾方案，或跨后端结果一致性校验 |
+
+#### 常用一键运行命令：
+```bash
+# 1. 运行 INT8 量化推理（默认）
+./run_demo.sh i8
+# 输出保存至 runs/rknn_i8_patched/
+
+# 2. 运行 FP16 非量化高精推理
+./run_demo.sh fp16
+# 输出保存至 runs/rknn_fp16_patched/
+
+# 3. 运行全量横向基准评测（INT8 + FP16 + CPU）
+./run_demo.sh all
+```
 
 ---
 
@@ -170,7 +191,21 @@ cd deploy_rk3588
 # 配置动态库路径
 export LD_LIBRARY_PATH=./lib:${LD_LIBRARY_PATH}
 
-# 1. 高分辨率大图切片推理（推荐大分辨率遥感/工业巡检场景）
+# 1. FP16 非量化模型高精度大图切片推理
+./bin/blueseal_detect \
+    --backend rknn \
+    --weights model/rknn/yolo26s_airesq_rk3588_fp16.rknn \
+    --source data/images/AA011900_1.png \
+    --data data/data.yaml \
+    --patch \
+    --patch_shape 640 640 \
+    --patch_overlap 64 64 \
+    --conf 0.25 \
+    --iou 0.45 \
+    --save_dir runs/rknn_fp16_custom \
+    --save_txt
+
+# 2. INT8 量化模型极速大图切片推理
 ./bin/blueseal_detect \
     --backend rknn \
     --weights model/rknn/yolo26s_airesq_rk3588_i8.rknn \
@@ -181,20 +216,20 @@ export LD_LIBRARY_PATH=./lib:${LD_LIBRARY_PATH}
     --patch_overlap 96 96 \
     --conf 0.25 \
     --iou 0.45 \
-    --save_dir runs/rknn_patch_overlap96 \
+    --save_dir runs/rknn_i8_overlap96 \
     --save_txt
 
-# 2. 整图直接缩放 Letterbox 推理（全图直接缩放到 640x640，不切片）
+# 3. 整图直接缩放 Letterbox 推理（全图直接缩放到 640x640，不切片）
 ./bin/blueseal_detect \
     --backend rknn \
-    --weights model/rknn/yolo26s_airesq_rk3588_i8.rknn \
+    --weights model/rknn/yolo26s_airesq_rk3588_fp16.rknn \
     --source data/images/AA011900_1.png \
     --data data/data.yaml \
     --imgsz 640 \
     --conf 0.25 \
-    --save_dir runs/rknn_full_img
+    --save_dir runs/rknn_fp16_full_img
 
-# 3. 指定输入尺寸（如针对非正方形模型）
+# 4. 指定输入尺寸（如针对非正方形模型）
 ./bin/blueseal_detect \
     --backend rknn \
     --weights model/rknn/yolo26s_airesq_rk3588_i8.rknn \

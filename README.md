@@ -243,17 +243,17 @@ bash build_aarch64.sh --package
 打包产物 `build_aarch64/deploy_rk3588.tar.gz` 包含：
 - `bin/blueseal_detect`: AArch64 架构高性能推理可执行程序
 - `lib/`: 嵌入式 OpenCV 4.5.4 与 Rockchip NPU `librknnrt.so` 运行库
-- `model/rknn/`: 量化后的 `yolo26s_airesq_rk3588_i8.rknn` 模型
+- `model/rknn/`: `yolo26s_airesq_rk3588_i8.rknn`（INT8 量化版）与 `yolo26s_airesq_rk3588_fp16.rknn`（FP16 非量化版）
 - `data/`: 验证图像与配置
-- `run_demo.sh`: 一键运行脚本（自动配置 `LD_LIBRARY_PATH` 并启动板载 NPU 推理）
+- `run_demo.sh`: 一键运行脚本（支持 `./run_demo.sh [i8|fp16|all|cpu]`，根据时延与精度需求灵活选择）
 
 **部署至板端运行：**
 ```bash
 # 将压缩包推送到开发板（以 OrangePi 5 为例）
 scp build_aarch64/deploy_rk3588.tar.gz orangepi@<board-ip>:~/
 
-# 在开发板上解压并运行板载 NPU INT8 推理
-ssh orangepi@<board-ip> 'tar -xzf deploy_rk3588.tar.gz && cd deploy_rk3588 && ./run_demo.sh'
+# 在开发板上解压并运行（默认极速 INT8 量化，也可指定 fp16 或 all）
+ssh orangepi@<board-ip> 'tar -xzf deploy_rk3588.tar.gz && cd deploy_rk3588 && ./run_demo.sh i8'
 ```
 
 > 详细的板端驱动检查、环境更新、NPU 性能定频及测试指南请参阅 [deploy.md](file:///home/tf/PycharmProjects/munitions/blueseal/deploy.md)。

@@ -65,40 +65,116 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export LD_LIBRARY_PATH="${DIR}/lib:${LD_LIBRARY_PATH}"
 cd "${DIR}"
 
+# 模式选择：i8（默认，极速量化版）、fp16（非量化浮点无损版）、all（两者均测试对比）、cpu（ONNX CPU 回退）
+MODE="${1:-i8}"
+
+print_usage() {
+    echo "用法: $0 [i8 | fp16 | all | cpu]"
+    echo ""
+    echo "模式说明:"
+    echo "  i8   : [默认] RKNN INT8 量化推理（推理极速，延迟最低，适合高帧率实时在线巡检）"
+    echo "  fp16 : RKNN FP16 非量化推理（无损浮点精度，适合对微弱/微小目标缺陷敏感的高精度场景）"
+    echo "  all  : 依次运行 INT8、FP16 及 CPU Fallback，方便进行延时与检出精度全面横向评测"
+    echo "  cpu  : OpenCV DNN CPU 端推理（使用 ONNX 模型作为基准回退测试）"
+}
+
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+    print_usage
+    exit 0
+fi
+
 echo "=========================================================="
 echo " Running BlueSeal YOLO Patched Inference on RK3588 NPU"
+echo " 目标模式: [${MODE}] (可选: i8 | fp16 | all | cpu)"
 echo "=========================================================="
 
-# 1. RKNN NPU Backend (INT8 Quantized Model)
-if [ -f "model/rknn/yolo26s_airesq_rk3588_i8.rknn" ]; then
-    echo "--> Running with RKNN NPU Backend..."
-    ./bin/blueseal_detect \
-        --backend rknn \
-        --weights model/rknn/yolo26s_airesq_rk3588_i8.rknn \
-        --source data/images/AA011900_1.png \
-        --data data/data.yaml \
-        --patch \
-        --patch_shape 640 640 \
-        --patch_overlap 64 64 \
-        --save_dir runs/rknn_patched \
-        --save_txt
-    echo "[Success] RKNN NPU Patched Inference finished! Output saved to runs/rknn_patched"
-fi
+run_i8() {
+    local MODEL="model/rknn/yolo26s_airesq_rk3588_i8.rknn"
+    if [ ! -f "$MODEL" ]; then
+        MODEL="model/rknn/yolo26s_airesq_rk3588s_i8.rknn"
+    fi
+    if [ -f "$MODEL" ]; then
+        echo ""
+        echo "--> [1] 运行 RKNN NPU INT8 量化版推理 (${MODEL})..."
+        ./bin/blueseal_detect \
+            --backend rknn \
+            --weights "$MODEL" \
+            --source data/images/AA011900_1.png \
+            --data data/data.yaml \
+            --patch \
+            --patch_shape 640 640 \
+            --patch_overlap 64 64 \
+            --save_dir runs/rknn_i8_patched \
+            --save_txt
+        echo "[Success] INT8 切片推理完成！结果已存至 runs/rknn_i8_patched"
+    else
+        echo "[Warning] 未找到 INT8 模型: $MODEL"
+    fi
+}
 
-# 2. OpenCV CPU Backend (ONNX Model fallback)
-if [ -f "model/onnx/yolo26s_airesq.onnx" ]; then
-    echo ""
-    echo "--> Running with OpenCV CPU Fallback..."
-    ./bin/blueseal_detect \
-        --backend opencv \
-        --weights model/onnx/yolo26s_airesq.onnx \
-        --source data/images/AA011900_1.png \
-        --data data/data.yaml \
-        --patch \
-        --save_dir runs/opencv_patched \
-        --save_txt
-    echo "[Success] OpenCV CPU Patched Inference finished! Output saved to runs/opencv_patched"
-fi
+run_fp16() {
+    local MODEL="model/rknn/yolo26s_airesq_rk3588_fp16.rknn"
+    if [ ! -f "$MODEL" ]; then
+        MODEL="model/rknn/yolo26s_airesq_rk3588s_fp16.rknn"
+    fi
+    if [ -f "$MODEL" ]; then
+        echo ""
+        echo "--> [2] 运行 RKNN NPU FP16 非量化版推理 (${MODEL})..."
+        ./bin/blueseal_detect \
+            --backend rknn \
+            --weights "$MODEL" \
+            --source data/images/AA011900_1.png \
+            --data data/data.yaml \
+            --patch \
+            --patch_shape 640 640 \
+            --patch_overlap 64 64 \
+            --save_dir runs/rknn_fp16_patched \
+            --save_txt
+        echo "[Success] FP16 切片推理完成！结果已存至 runs/rknn_fp16_patched"
+    else
+        echo "[Warning] 未找到 FP16 模型: $MODEL"
+    fi
+}
+
+run_cpu() {
+    if [ -f "model/onnx/yolo26s_airesq.onnx" ]; then
+        echo ""
+        echo "--> [3] 运行 OpenCV CPU 回退验证 (model/onnx/yolo26s_airesq.onnx)..."
+        ./bin/blueseal_detect \
+            --backend opencv \
+            --weights model/onnx/yolo26s_airesq.onnx \
+            --source data/images/AA011900_1.png \
+            --data data/data.yaml \
+            --patch \
+            --save_dir runs/opencv_patched \
+            --save_txt
+        echo "[Success] CPU 切片推理完成！结果已存至 runs/opencv_patched"
+    else
+        echo "[Warning] 未找到 ONNX 模型: model/onnx/yolo26s_airesq.onnx"
+    fi
+}
+
+case "$MODE" in
+    i8)
+        run_i8
+        ;;
+    fp16)
+        run_fp16
+        ;;
+    all)
+        run_i8
+        run_fp16
+        run_cpu
+        ;;
+    cpu)
+        run_cpu
+        ;;
+    *)
+        echo "[Error] 未知模式: $MODE"
+        print_usage
+        exit 1
+        ;;
+esac
 EOF
     chmod +x "${PKG_DIR}/run_demo.sh"
 
