@@ -387,18 +387,40 @@ class RKNNInferenceEngine(BaseInferenceEngine):
             filt_scores = max_scores[mask]
             filt_classes = max_classes[mask]
 
-            x1 = np.clip((filt_boxes[:, 0] - dw) / r, 0, w_orig)
-            y1 = np.clip((filt_boxes[:, 1] - dh) / r, 0, h_orig)
-            x2 = np.clip((filt_boxes[:, 2] - dw) / r, 0, w_orig)
-            y2 = np.clip((filt_boxes[:, 3] - dh) / r, 0, h_orig)
+            cx = filt_boxes[:, 0]
+            cy = filt_boxes[:, 1]
+            w = filt_boxes[:, 2]
+            h = filt_boxes[:, 3]
+
+            x1 = (cx - w / 2.0 - dw) / r
+            y1 = (cy - h / 2.0 - dh) / r
+            x2 = (cx + w / 2.0 - dw) / r
+            y2 = (cy + h / 2.0 - dh) / r
+
+            x1 = np.clip(x1, 0, w_orig)
+            y1 = np.clip(y1, 0, h_orig)
+            x2 = np.clip(x2, 0, w_orig)
+            y2 = np.clip(y2, 0, h_orig)
             boxes_xyxy = np.stack([x1, y1, x2, y2], axis=1)
 
-            # Sort and take TopK detections (YOLO26 one2one requires no NMS)
-            order = np.argsort(filt_scores)[::-1][:300]
+            # NMS per class
+            keep_indices = []
+            for cid in np.unique(filt_classes):
+                c_mask = np.where(filt_classes == cid)[0]
+                c_keep = nms_boxes(boxes_xyxy[c_mask], filt_scores[c_mask], iou_thresh)
+                keep_indices.extend(c_mask[c_keep])
+
+            if not keep_indices:
+                return np.empty((0, 4)), np.empty((0,)), np.empty((0,), dtype=int), infer_time
+
+            keep_indices = np.array(keep_indices)
+            order = np.argsort(filt_scores[keep_indices])[::-1][:300]
+            final_keep = keep_indices[order]
+
             return (
-                boxes_xyxy[order],
-                filt_scores[order],
-                filt_classes[order],
+                boxes_xyxy[final_keep],
+                filt_scores[final_keep],
+                filt_classes[final_keep],
                 infer_time,
             )
 

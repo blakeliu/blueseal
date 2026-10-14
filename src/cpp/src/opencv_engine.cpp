@@ -102,10 +102,15 @@ DetectionResult OpenCvEngine::predict_image(
             }
 
             if (max_score >= conf_thresh) {
-                float x1 = box_data[0 * anchors + i];
-                float y1 = box_data[1 * anchors + i];
-                float x2 = box_data[2 * anchors + i];
-                float y2 = box_data[3 * anchors + i];
+                float cx = box_data[0 * anchors + i];
+                float cy = box_data[1 * anchors + i];
+                float w  = box_data[2 * anchors + i];
+                float h  = box_data[3 * anchors + i];
+
+                float x1 = cx - w / 2.0f;
+                float y1 = cy - h / 2.0f;
+                float x2 = cx + w / 2.0f;
+                float y2 = cy + h / 2.0f;
 
                 x1 = std::clamp((x1 - lb.dw) / lb.r, 0.0f, static_cast<float>(orig_w));
                 y1 = std::clamp((y1 - lb.dh) / lb.r, 0.0f, static_cast<float>(orig_h));

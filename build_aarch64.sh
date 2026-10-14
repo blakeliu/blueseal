@@ -33,7 +33,7 @@ echo "[Success] Build complete: ${BUILD_DIR}/blueseal_detect"
 file "${BUILD_DIR}/blueseal_detect"
 
 if [[ "$1" == "--package" || "$2" == "--package" ]]; then
-    PKG_NAME="deploy_rk3588"
+    PKG_NAME="deploy_rk3588_yolo26"
     PKG_DIR="${BUILD_DIR}/${PKG_NAME}"
     echo ""
     echo "--> Packaging standalone deployment bundle to ${PKG_DIR}..."
