@@ -272,14 +272,48 @@ export LD_LIBRARY_PATH=./lib:${LD_LIBRARY_PATH}
 
 参考《02_RKNN2_SDK_开发指南》第 5.2.1 与 5.2.2 节：
 
-### 8.1 监控 3 核 NPU 实时负载
-在板端开启新的终端窗口执行：
+### 8.1 一键动态仪表盘监控 (`monitor_npu.sh`)
+部署包自带专用 NPU 实时监控脚本 `monitor_npu.sh`，采用类似 `htop` / `nvidia-smi` 的全屏动态彩色仪表盘：
+
 ```bash
-watch -n 0.5 "cat /sys/kernel/debug/rknpu/load"
+# 1. 默认 0.5s 刷新实时监控仪表盘 (推荐)
+sudo ./monitor_npu.sh
+
+# 2. 自定义刷新周期（如 1 秒）
+sudo ./monitor_npu.sh 1.0
+
+# 3. 抓取单次当前状态快照并退出
+sudo ./monitor_npu.sh --once
+
+# 4. 一键将 NPU 与 CPU 锁定在 performance 最高性能模式
+sudo ./monitor_npu.sh --set-perf
 ```
-> **输出示例**：
-> `NPU load: Core0: 42%, Core1: 0%, Core2: 0%`
-> 可以直观观察到切片推理时 NPU 核心被连续调度的过程。
+
+> **仪表盘输出界面示例**：
+```text
+╔════════════════════════════════════════════════════════════════════╗
+║  🚀 BlueSeal RK3588 RKNPU2 Real-Time Multi-Core Monitor            ║
+╠════════════════════════════════════════════════════════════════════╣
+║  NPU Freq      : 1000 MHz           Governor    : performance      ║
+║  Temperature   : 48.2°C             Power State : ON               ║
+║  System Memory : 1820 / 7860 MB (23.1%)                            ║
+╠════════════════════════════════════════════════════════════════════╣
+║  NPU Physical Cores Utilization:                                   ║
+║    • Core 0: [████████████████░░░░]  82%                           ║
+║    • Core 1: [███████████████░░░░░]  76%                           ║
+║    • Core 2: [████████████████░░░░]  80%                           ║
+╠════════════════════════════════════════════════════════════════════╣
+║  Active Inference Processes:                                       ║
+║    PID: 12480   CPU: 180.5% Bin: blueseal_detect                    ║
+╚════════════════════════════════════════════════════════════════════╝
+```
+可在另一个终端运行推理，通过该仪表盘直观观测 **Core 0 / Core 1 / Core 2 同时打满迸发的真并发状态**。
+
+### 8.2 原生命令行监控 (Watch 命令)
+如果不想运行脚本，亦可直接使用系统命令：
+```bash
+sudo watch -n 0.5 "cat /sys/kernel/debug/rknpu/load"
+```
 
 ### 8.2 查看 SRAM / DDR 显存占用
 ```bash

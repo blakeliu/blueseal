@@ -62,6 +62,12 @@ if [[ "$1" == "--package" || "$2" == "--package" ]]; then
         cp data/AIResQ_crop/data.yaml "${PKG_DIR}/data/"
     fi
 
+    # Real-time NPU Monitor script
+    if [ -f "tools/monitor_npu.sh" ]; then
+        cp tools/monitor_npu.sh "${PKG_DIR}/monitor_npu.sh"
+        chmod +x "${PKG_DIR}/monitor_npu.sh"
+    fi
+
     # Runtime script on RK3588 / OrangePi board
     cat << 'EOF' > "${PKG_DIR}/run_demo.sh"
 #!/usr/bin/env bash
