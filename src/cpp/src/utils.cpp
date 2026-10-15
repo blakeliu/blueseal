@@ -6,8 +6,10 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <opencv2/imgproc.hpp>
 
 namespace fs = std::filesystem;
@@ -27,18 +29,24 @@ LetterboxInfo letterbox(
     cv::Size target_size,
     cv::Scalar pad_color
 ) {
+    if (src.empty() || target_size.width <= 0 || target_size.height <= 0) {
+        throw std::invalid_argument("letterbox requires a non-empty image and positive target size");
+    }
+
     LetterboxInfo info;
     info.orig_w = src.cols;
     info.orig_h = src.rows;
 
-    float r = std::min(
-        static_cast<float>(target_size.width) / static_cast<float>(src.cols),
-        static_cast<float>(target_size.height) / static_cast<float>(src.rows)
+    const double r = std::min(
+        static_cast<double>(target_size.width) / static_cast<double>(src.cols),
+        static_cast<double>(target_size.height) / static_cast<double>(src.rows)
     );
-    info.r = r;
+    info.r = static_cast<float>(r);
 
-    int new_unpad_w = static_cast<int>(std::round(src.cols * r));
-    int new_unpad_h = static_cast<int>(std::round(src.rows * r));
+    const double scaled_w = std::round(static_cast<double>(src.cols) * r);
+    const double scaled_h = std::round(static_cast<double>(src.rows) * r);
+    int new_unpad_w = static_cast<int>(std::clamp(scaled_w, 1.0, static_cast<double>(target_size.width)));
+    int new_unpad_h = static_cast<int>(std::clamp(scaled_h, 1.0, static_cast<double>(target_size.height)));
 
     float dw = (target_size.width - new_unpad_w) / 2.0f;
     float dh = (target_size.height - new_unpad_h) / 2.0f;
@@ -66,14 +74,19 @@ std::vector<int> nms_boxes(
     const std::vector<float>& scores,
     float iou_thresh
 ) {
-    if (boxes.empty()) {
+    if (boxes.empty() || boxes.size() != scores.size()) {
         return {};
     }
 
     std::vector<int> order(boxes.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [&](int a, int b) {
-        return scores[a] > scores[b];
+        const float score_a = std::isfinite(scores[a]) ? scores[a] : -std::numeric_limits<float>::infinity();
+        const float score_b = std::isfinite(scores[b]) ? scores[b] : -std::numeric_limits<float>::infinity();
+        if (score_a == score_b) {
+            return a < b;
+        }
+        return score_a > score_b;
     });
 
     std::vector<float> areas(boxes.size());
@@ -218,18 +231,30 @@ cv::Mat draw_detections(
     float conf_thresh
 ) {
     cv::Mat annotated = image.clone();
+    if (annotated.empty()) {
+        return annotated;
+    }
     int h = annotated.rows;
     int w = annotated.cols;
 
     for (const auto& det : detections) {
-        if (det.score < conf_thresh) {
+        if (!std::isfinite(det.score) || det.score < conf_thresh ||
+            !std::isfinite(det.box.x1) || !std::isfinite(det.box.y1) ||
+            !std::isfinite(det.box.x2) || !std::isfinite(det.box.y2)) {
             continue;
         }
 
-        int x1 = std::clamp(static_cast<int>(std::round(det.box.x1)), 0, w - 1);
-        int y1 = std::clamp(static_cast<int>(std::round(det.box.y1)), 0, h - 1);
-        int x2 = std::clamp(static_cast<int>(std::round(det.box.x2)), 0, w - 1);
-        int y2 = std::clamp(static_cast<int>(std::round(det.box.y2)), 0, h - 1);
+        const auto to_pixel = [](float value, int limit) {
+            const double rounded = std::round(static_cast<double>(value));
+            if (rounded <= 0.0) return 0;
+            if (rounded >= static_cast<double>(limit - 1)) return limit - 1;
+            return static_cast<int>(rounded);
+        };
+
+        int x1 = to_pixel(det.box.x1, w);
+        int y1 = to_pixel(det.box.y1, h);
+        int x2 = to_pixel(det.box.x2, w);
+        int y2 = to_pixel(det.box.y2, h);
 
         cv::Scalar color(0, 255, 0);
         auto it = PALETTE.find(det.class_id);

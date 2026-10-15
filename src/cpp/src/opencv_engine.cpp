@@ -66,19 +66,51 @@ DetectionResult OpenCvEngine::predict_image(
     if (outputs.empty()) {
         return {{}, infer_time};
     }
+    for (const auto& output : outputs) {
+        if (output.empty() || output.type() != CV_32F || !output.data || !output.isContinuous()) {
+            std::cerr << "[Warning] ONNX model returned an unsupported output tensor.\n";
+            return {{}, infer_time};
+        }
+    }
+    if (outputs.size() != 1 && outputs.size() != 2) {
+        std::cerr << "[Warning] Unsupported number of ONNX output tensors: " << outputs.size() << "\n";
+        return {{}, infer_time};
+    }
 
     std::vector<Detection> candidates;
 
     if (outputs.size() == 2) {
-        // Dual outputs: one is boxes [1, 4, 8400], one is scores [1, nc, 8400]
-        int box_idx = (outputs[0].size[1] == 4 || (outputs[0].dims == 2 && outputs[0].size[0] == 4)) ? 0 : 1;
+        // Supported dual output layout: boxes [1, 4, anchors], scores [1, classes, anchors].
+        const auto is_box_tensor = [](const cv::Mat& mat) {
+            return (mat.dims == 3 && mat.size[0] == 1 && mat.size[1] == 4 && mat.size[2] > 0) ||
+                   (mat.dims == 2 && mat.size[0] == 4 && mat.size[1] > 0);
+        };
+        int box_idx = is_box_tensor(outputs[0]) ? 0 : (is_box_tensor(outputs[1]) ? 1 : -1);
+        if (box_idx < 0) {
+            std::cerr << "[Warning] Unsupported ONNX dual-output box shape.\n";
+            return {{}, infer_time};
+        }
         int score_idx = 1 - box_idx;
 
         const cv::Mat& box_mat = outputs[box_idx];
         const cv::Mat& score_mat = outputs[score_idx];
 
+        const bool score_shape_ok =
+            (score_mat.dims == 3 && score_mat.size[0] == 1 && score_mat.size[1] > 0 && score_mat.size[2] > 0) ||
+            (score_mat.dims == 2 && score_mat.size[0] > 0 && score_mat.size[1] > 0);
+        if (!score_shape_ok) {
+            std::cerr << "[Warning] Unsupported ONNX dual-output score shape.\n";
+            return {{}, infer_time};
+        }
         int anchors = (box_mat.dims == 3) ? box_mat.size[2] : box_mat.size[1];
+        int score_anchors = (score_mat.dims == 3) ? score_mat.size[2] : score_mat.size[1];
         int num_classes = (score_mat.dims == 3) ? score_mat.size[1] : score_mat.size[0];
+        if (anchors <= 0 || num_classes <= 0 || score_anchors != anchors ||
+            box_mat.total() < static_cast<size_t>(anchors) * 4 ||
+            score_mat.total() < static_cast<size_t>(anchors) * num_classes) {
+            std::cerr << "[Warning] Inconsistent ONNX dual-output tensor sizes.\n";
+            return {{}, infer_time};
+        }
 
         const float* box_data = reinterpret_cast<const float*>(box_mat.data);
         const float* score_data = reinterpret_cast<const float*>(score_mat.data);
@@ -123,6 +155,10 @@ DetectionResult OpenCvEngine::predict_image(
     } else {
         // Single output: [1, 4+nc, 8400] or [1, 8400, 4+nc]
         const cv::Mat& out = outputs[0];
+        if ((out.dims != 2 && out.dims != 3) || (out.dims == 3 && out.size[0] != 1)) {
+            std::cerr << "[Warning] Unsupported ONNX output rank or batch size.\n";
+            return {{}, infer_time};
+        }
         const float* data = reinterpret_cast<const float*>(out.data);
 
         int dim_c = 0;
@@ -152,7 +188,8 @@ DetectionResult OpenCvEngine::predict_image(
         }
 
         int num_classes = dim_c - 4;
-        if (num_classes <= 0) {
+        if (num_classes <= 0 || dim_a <= 0 ||
+            out.total() < static_cast<size_t>(dim_c) * dim_a) {
             std::cerr << "[Warning] Unexpected ONNX output channel size: " << dim_c << "\n";
             return {{}, infer_time};
         }

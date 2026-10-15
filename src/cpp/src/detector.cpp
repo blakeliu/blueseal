@@ -7,6 +7,8 @@
 
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <mutex>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -20,6 +22,7 @@ struct Detector::Impl {
     std::map<int, std::string> class_names;
     std::string last_error;
     bool is_loaded{false};
+    mutable std::mutex mutex;
 
     explicit Impl(InitOptions opts) : options(std::move(opts)) {
         init();
@@ -91,6 +94,7 @@ struct Detector::Impl {
     }
 
     DetectionResult predict(const cv::Mat& img_bgr, const InferOptions& opts) {
+        std::lock_guard<std::mutex> lock(mutex);
         if (!is_loaded || !engine) {
             last_error = "Detector is not loaded or initialization failed: " + last_error;
             return {{}, 0.0};
@@ -149,12 +153,21 @@ Detector::Detector(Detector&&) noexcept = default;
 Detector& Detector::operator=(Detector&&) noexcept = default;
 
 bool Detector::is_valid() const {
-    return pimpl_ && pimpl_->is_loaded;
+    if (!pimpl_) return false;
+    std::lock_guard<std::mutex> lock(pimpl_->mutex);
+    return pimpl_->is_loaded;
 }
 
 const std::string& Detector::last_error() const {
     static const std::string kUninit = "Detector uninitialized";
-    return pimpl_ ? pimpl_->last_error : kUninit;
+    if (!pimpl_) return kUninit;
+    // Keep the reference-returning API while giving concurrent readers a stable snapshot.
+    thread_local std::string snapshot;
+    {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
+        snapshot = pimpl_->last_error;
+    }
+    return snapshot;
 }
 
 DetectionResult Detector::predict(const cv::Mat& img_bgr, const InferOptions& options) {
@@ -168,12 +181,19 @@ DetectionResult Detector::predict(const std::string& image_path, const InferOpti
     if (!pimpl_) {
         return {{}, 0.0};
     }
-    cv::Mat img = cv::imread(image_path, cv::IMREAD_COLOR);
-    if (img.empty()) {
-        pimpl_->last_error = "Failed to load image from path: " + image_path;
+    try {
+        cv::Mat img = cv::imread(image_path, cv::IMREAD_COLOR);
+        if (img.empty()) {
+            std::lock_guard<std::mutex> lock(pimpl_->mutex);
+            pimpl_->last_error = "Failed to load image from path: " + image_path;
+            return {{}, 0.0};
+        }
+        return pimpl_->predict(img, options);
+    } catch (const std::exception& e) {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
+        pimpl_->last_error = std::string("Exception while loading image: ") + e.what();
         return {{}, 0.0};
     }
-    return pimpl_->predict(img, options);
 }
 
 DetectionResult Detector::predict_raw(
@@ -187,29 +207,51 @@ DetectionResult Detector::predict_raw(
     if (!pimpl_) {
         return {{}, 0.0};
     }
-    if (!data || width <= 0 || height <= 0) {
+    if (!data || width <= 0 || height <= 0 || stride < 0 ||
+        width > std::numeric_limits<int>::max() / 3) {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
         pimpl_->last_error = "Invalid raw buffer arguments.";
         return {{}, 0.0};
     }
 
-    size_t step = (stride > 0) ? static_cast<size_t>(stride) : static_cast<size_t>(width * 3);
-    cv::Mat mat(height, width, CV_8UC3, const_cast<uint8_t*>(data), step);
-
-    if (is_rgb) {
-        cv::Mat bgr;
-        cv::cvtColor(mat, bgr, cv::COLOR_RGB2BGR);
-        return pimpl_->predict(bgr, options);
+    const size_t min_step = static_cast<size_t>(width) * 3;
+    const size_t step = (stride > 0) ? static_cast<size_t>(stride) : min_step;
+    if (step < min_step || step > std::numeric_limits<size_t>::max() / static_cast<size_t>(height)) {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
+        pimpl_->last_error = "Invalid raw buffer stride.";
+        return {{}, 0.0};
     }
-    return pimpl_->predict(mat, options);
+
+    try {
+        cv::Mat mat(height, width, CV_8UC3, const_cast<uint8_t*>(data), step);
+        if (is_rgb) {
+            cv::Mat bgr;
+            cv::cvtColor(mat, bgr, cv::COLOR_RGB2BGR);
+            return pimpl_->predict(bgr, options);
+        }
+        return pimpl_->predict(mat, options);
+    } catch (const std::exception& e) {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
+        pimpl_->last_error = std::string("Exception while wrapping raw image: ") + e.what();
+        return {{}, 0.0};
+    }
 }
 
 const std::map<int, std::string>& Detector::class_names() const {
     static const std::map<int, std::string> kEmpty;
-    return pimpl_ ? pimpl_->class_names : kEmpty;
+    if (!pimpl_) return kEmpty;
+    // Returning a snapshot avoids exposing the map while set_class_names mutates it.
+    thread_local std::map<int, std::string> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
+        snapshot = pimpl_->class_names;
+    }
+    return snapshot;
 }
 
 void Detector::set_class_names(const std::map<int, std::string>& names) {
     if (pimpl_) {
+        std::lock_guard<std::mutex> lock(pimpl_->mutex);
         pimpl_->class_names = names;
         if (pimpl_->engine) {
             pimpl_->engine->set_class_names(names);
