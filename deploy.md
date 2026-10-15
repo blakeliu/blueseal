@@ -13,8 +13,17 @@ deploy_rk3588/
 ├── bin/
 │   └── blueseal_detect             # AArch64 原生 C++17 推理可执行程序
 ├── lib/
+│   ├── libblueseal.so              # BlueSeal 核心目标检测引擎动态库 (Modern C++17 SDK)
 │   ├── librknnrt.so                # Rockchip RKNPU2 硬件加速运行时库 (v2.3.2)
 │   └── libopencv_*.so.4.5.4        # 嵌入式 AArch64 优化 OpenCV 动态链接库
+├── include/
+│   └── blueseal/                   # 公开 C++ SDK 头文件（第三方集成只需引入此目录）
+│       ├── export.hpp              # 符号导出宏
+│       ├── types.hpp               # 核心结构体与配置 (Box, DetectionResult, InferOptions 等)
+│       ├── detector.hpp            # 核心检测类 blueseal::Detector (Pimpl 隔离)
+│       └── version.hpp             # 版本信息
+├── samples/
+│   └── cpp_demo/                   # 第三方 C++ 调用独立示例工程 (CMake + main.cpp)
 ├── model/
 │   ├── rknn/
 │   │   ├── yolo26s_airesq_rk3588_i8.rknn   # RK3588 NPU INT8 量化模型（极速低时延）
@@ -134,7 +143,7 @@ sudo sh -c "echo performance > /sys/devices/system/cpu/cpufreq/policy6/scaling_g
 ### 6.1 发送安装包至开发板
 在主机端终端执行：
 ```bash
-scp build_aarch64/deploy_rk3588.tar.gz orangepi@<board-ip>:~/
+scp build_aarch64/deploy_rk3588_yolo26.tar.gz orangepi@<board-ip>:~/
 ```
 
 ### 6.2 板端解压并执行一键测试
@@ -144,17 +153,18 @@ scp build_aarch64/deploy_rk3588.tar.gz orangepi@<board-ip>:~/
 ssh orangepi@<board-ip>
 
 # 解压并进入部署包目录
-tar -xzf deploy_rk3588.tar.gz
-cd deploy_rk3588
+tar -xzf deploy_rk3588_yolo26.tar.gz
+cd deploy_rk3588_yolo26
 
-# 启动一键推理测试脚本（默认运行 INT8 极速量化版）
+# 启动一键推理测试脚本（默认运行 INT8 极速量化版，单核最高效）
 ./run_demo.sh
 
-# 或按需选择模式：
-# ./run_demo.sh i8    # [默认] INT8 量化模型（推理时延最低）
-# ./run_demo.sh fp16  # FP16 非量化模型（全精度无损）
-# ./run_demo.sh all   # 依次测试 INT8、FP16 及 CPU Fallback 对比
-# ./run_demo.sh cpu   # OpenCV DNN CPU 端 ONNX 回退
+# 脚本传参语法：
+# ./run_demo.sh [模式] [置信度阈值] [IoU阈值] [NPU核心数]
+# 示例：
+./run_demo.sh i8 0.25 0.45 1     # [默认推荐] INT8量化 + 单核
+./run_demo.sh fp16 0.45 0.45 1   # FP16全精度无损 + 单核
+./run_demo.sh all 0.25 0.45 1    # 依次测试 INT8、FP16 及 CPU 对比
 ```
 
 ### 6.3 `run_demo.sh` 执行选项与场景选型指南
@@ -167,19 +177,25 @@ cd deploy_rk3588
 | **FP16 非量化版** | `model/rknn/yolo26s_airesq_rk3588_fp16.rknn` | 较低 (~10-15ms/切片) | **全精度浮点无损（Lossless）**，完全复现 PyTorch/ONNX 输出分布 | **高精质检**：超微小缺陷/弱对比度裂纹检测、量化敏感模型验证、与主机端 ONNX 逐框精度对齐 |
 | **CPU ONNX 回退** | `model/onnx/yolo26s_airesq.onnx` | 较高 (CPU 纯计算) | 32位/16位浮点 CPU 参考基准 | NPU 驱动异常时的保底容灾方案，或跨后端结果一致性校验 |
 
-#### 常用一键运行命令：
-```bash
-# 1. 运行 INT8 量化推理（默认）
-./run_demo.sh i8
-# 输出保存至 runs/rknn_i8_patched/
+### 6.4 RK3588 NPU 核心调度机制与选型分析（单核 vs 多核）
 
-# 2. 运行 FP16 非量化高精推理
-./run_demo.sh fp16
-# 输出保存至 runs/rknn_fp16_patched/
+在单路串行推理或滑窗切片推理中，**默认且强烈推荐设置 `NPU_CORE=1`（绑定单个物理核 Core 0）**。
 
-# 3. 运行全量横向基准评测（INT8 + FP16 + CPU）
-./run_demo.sh all
-```
+#### 实测性能对比（OrangePi 5 Pro / RK3588, FP16 切片推理）：
+- **单核 (`npu_core=1`, mask=1)**：**1183.02 ms** (0.8 FPS)
+- **三核 (`npu_core=3`, mask=7)**：**1979.21 ms** (0.5 FPS)
+
+#### 为什么 3 核反而比 1 核慢？
+1. **模型层切分（Tensor/Layer 并行）的通信惩罚**：
+   - RK3588 的 3 个 NPU 核各自拥有独立 2 TOPS 计算核心。
+   - 当单个模型实例调用 `rknn_set_core_mask(ctx, RKNN_NPU_CORE_0_1_2)` 跑单张图时，RKNN 驱动层会尝试把每层的算子拆分至 3 个核协同执行。
+   - 对于 YOLO 640×640 这类轻量网络，每一层的计算时间极短（微秒级）。跨 3 个核的 CPU 中断调度、DDR/内部总线同步特征图以及等待最慢核心的屏障（Barrier）开销，**显著超过了 3 个核心分摊计算省下的时间**。
+   - 官方《RKNN2_SDK_开发指南》4.1.2 节明确警告：*“多核运行适用于网络层计算量较大的网络，对小网络提升幅度较小，甚至可能因为单核多核的切换导致性能下降。”*
+2. **切片推理的循环累积**：
+   - 2048×1536 裁剪出 12 个切片，串行调用时每个切片都重复承受多核通信与中断惩罚，12 个切片累计导致时延从 1183ms 恶化至 1979ms。
+3. **RK3588 多核的正确使用场景**：
+   - **多流 / 多任务并发**：多路摄像头或批量任务时，通过 `rknn_dup_context` 创建多个上下文，分别绑定 Core 0、Core 1、Core 2，由不同工作线程独立执行。
+   - 单流/串行处理请始终使用默认的 `NPU_CORE=1`。
 
 ---
 
@@ -284,3 +300,60 @@ export RKNN_LOG_LEVEL=4
 | `rknn_init fail! ret=-1` | 模型格式与硬件平台不匹配 | 确认使用的 `.rknn` 模型是为 `rk3588` 目标芯片转换生成，而非 `rk3566/rk3568` 等其他架构。 |
 | 切片推理边缘出现重复框 | 重叠区域 NMS 融合阈值设置偏松 | 适当调小 `--iou` 阈值（如从 0.5 调整至 0.4）或增加 `--patch_overlap` 重叠宽度。 |
 | 首次单张推理耗时偏长 | CPU/NPU 动态调频尚未升至最高频率 | 参照本文第 5 节设置 `performance` 定频模式。 |
+| 设置 3 核后推理耗时反而变长（如从 1.1s 变到 1.9s） | 单模型串行推理下多核算子切分的通信/同步/CPU中断开销高于算力收益 | 单路串行切片推理请设置 NPU 核心数为 1（默认 `npu_core=1`）；3 核应配合多线程 `rknn_dup_context` 跑并发任务。 |
+
+---
+
+## 10. 第三方应用程序集成指南 (Modern C++17 SDK)
+
+部署包提供了开箱即用的动态库 `libblueseal.so`，供第三方系统无缝集成：
+
+### 10.1 引入头文件与动态库
+第三方仅需在源码中引入 `<blueseal/detector.hpp>` 并链接 `libblueseal.so`：
+```cpp
+#include <blueseal/detector.hpp>
+#include <opencv2/opencv.hpp>
+#include <iostream>
+
+int main() {
+    // 1. 初始化
+    blueseal::InitOptions opt;
+    opt.model_path = "model/rknn/yolo26s_airesq_rk3588_i8.rknn";
+    opt.data_yaml_path = "data/data.yaml";
+    opt.backend = blueseal::BackendType::AUTO;
+
+    blueseal::Detector detector(opt);
+    if (!detector.is_valid()) {
+        std::cerr << "Init failed: " << detector.last_error() << std::endl;
+        return -1;
+    }
+
+    // 2. 图像读取与切片推理 (零手动 free 内存，RAII 自动管理)
+    cv::Mat image = cv::imread("data/images/AA011900_1.png");
+    blueseal::InferOptions infer_opt;
+    infer_opt.enable_patch = true; // 开启高分辨率切片滑窗
+    infer_opt.patch_w = 640;
+    infer_opt.patch_h = 640;
+
+    blueseal::DetectionResult res = detector.predict(image, infer_opt);
+    std::cout << "Targets: " << res.size() << " | Latency: " << res.inference_time_ms << " ms\n";
+
+    // 3. 结果渲染
+    cv::Mat visual = detector.draw(image, res);
+    cv::imwrite("result.png", visual);
+    return 0;
+}
+```
+
+### 10.2 第三方 CMakeLists.txt 配置
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(my_detector CXX)
+set(CMAKE_CXX_STANDARD 17)
+
+find_package(OpenCV REQUIRED)
+
+include_directories(${SDK_DIR}/include)
+target_link_libraries(my_detector PRIVATE ${SDK_DIR}/lib/libblueseal.so ${OpenCV_LIBS})
+```
+详细可参考部署包中自带的完整工程：`samples/cpp_demo/`。

@@ -38,12 +38,17 @@ if [[ "$1" == "--package" || "$2" == "--package" ]]; then
     echo ""
     echo "--> Packaging standalone deployment bundle to ${PKG_DIR}..."
     rm -rf "${PKG_DIR}"
-    mkdir -p "${PKG_DIR}/bin" "${PKG_DIR}/lib" "${PKG_DIR}/model/rknn" "${PKG_DIR}/model/onnx" "${PKG_DIR}/data/images"
+    mkdir -p "${PKG_DIR}/bin" "${PKG_DIR}/lib" "${PKG_DIR}/include" "${PKG_DIR}/samples" "${PKG_DIR}/model/rknn" "${PKG_DIR}/model/onnx" "${PKG_DIR}/data/images"
 
     # Binaries and shared libraries
     cp "${BUILD_DIR}/blueseal_detect" "${PKG_DIR}/bin/"
+    cp -d "${BUILD_DIR}/libblueseal.so"* "${PKG_DIR}/lib/" 2>/dev/null || true
     cp 3rdparty/rknpu2/lib/aarch64/librknnrt.so "${PKG_DIR}/lib/"
     cp -r 3rdparty/opencv/aarch64/lib/libopencv_*.so* "${PKG_DIR}/lib/"
+
+    # Headers and Samples for third-party SDK integration
+    cp -r src/cpp/include/blueseal "${PKG_DIR}/include/"
+    cp -r samples/cpp_demo "${PKG_DIR}/samples/"
 
     # Models
     cp model/rknn/*.rknn "${PKG_DIR}/model/rknn/" 2>/dev/null || true
@@ -65,17 +70,22 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export LD_LIBRARY_PATH="${DIR}/lib:${LD_LIBRARY_PATH}"
 cd "${DIR}"
 
-# 模式选择：i8（默认，极速量化版）、fp16（非量化浮点无损版）、all（两者均测试对比）、cpu（ONNX CPU 回退）
+# 模式与参数解析（支持位置参数与环境变量传入）
 MODE="${1:-i8}"
+CONF="${2:-${CONF_THRESH:-0.25}}"
+IOU="${3:-${IOU_THRESH:-0.45}}"
+NPU_CORE="${4:-${NPU_CORE:-1}}"
 
 print_usage() {
-    echo "用法: $0 [i8 | fp16 | all | cpu]"
+    echo "用法: $0 [模式] [置信度阈值] [IoU阈值] [NPU核心数]"
+    echo "示例: $0 i8 0.25 0.45 1"
+    echo "亦可通过环境变量配置: CONF_THRESH=0.25 IOU_THRESH=0.45 NPU_CORE=1 $0 i8"
     echo ""
-    echo "模式说明:"
-    echo "  i8   : [默认] RKNN INT8 量化推理（推理极速，延迟最低，适合高帧率实时在线巡检）"
-    echo "  fp16 : RKNN FP16 非量化推理（无损浮点精度，适合对微弱/微小目标缺陷敏感的高精度场景）"
-    echo "  all  : 依次运行 INT8、FP16 及 CPU Fallback，方便进行延时与检出精度全面横向评测"
-    echo "  cpu  : OpenCV DNN CPU 端推理（使用 ONNX 模型作为基准回退测试）"
+    echo "参数说明:"
+    echo "  模式 (Mode)      : i8 (默认, INT8量化极速版) | fp16 (FP16非量化无损版) | all (全模式横向对比) | cpu (ONNX CPU基准)"
+    echo "  置信度 (Conf)    : 检出置信度阈值 (默认: 0.25)"
+    echo "  IoU阈值 (IoU)    : NMS重叠过滤阈值 (默认: 0.45)"
+    echo "  NPU核心 (Cores)  : RK3588 NPU核心数 (默认: 1 单核运行最高效，可选: 1, 2, 3, auto)"
 }
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
@@ -85,7 +95,10 @@ fi
 
 echo "=========================================================="
 echo " Running BlueSeal YOLO Patched Inference on RK3588 NPU"
-echo " 目标模式: [${MODE}] (可选: i8 | fp16 | all | cpu)"
+echo " 目标模式:       [${MODE}] (可选: i8 | fp16 | all | cpu)"
+echo " 置信度阈值:     ${CONF}"
+echo " IoU 阈值:       ${IOU}"
+echo " NPU 核心数:     ${NPU_CORE} (1: 单核推荐 | 2: 双核 | 3: 三核)"
 echo "=========================================================="
 
 run_i8() {
@@ -95,12 +108,15 @@ run_i8() {
     fi
     if [ -f "$MODEL" ]; then
         echo ""
-        echo "--> [1] 运行 RKNN NPU INT8 量化版推理 (${MODEL})..."
+        echo "--> [1] 运行 RKNN NPU INT8 量化版推理 (${MODEL}, cores=${NPU_CORE}, conf=${CONF}, iou=${IOU})..."
         ./bin/blueseal_detect \
             --backend rknn \
             --weights "$MODEL" \
             --source data/images/AA011900_1.png \
             --data data/data.yaml \
+            --conf "$CONF" \
+            --iou "$IOU" \
+            --npu_core "$NPU_CORE" \
             --patch \
             --patch_shape 640 640 \
             --patch_overlap 64 64 \
@@ -119,12 +135,15 @@ run_fp16() {
     fi
     if [ -f "$MODEL" ]; then
         echo ""
-        echo "--> [2] 运行 RKNN NPU FP16 非量化版推理 (${MODEL})..."
+        echo "--> [2] 运行 RKNN NPU FP16 非量化版推理 (${MODEL}, cores=${NPU_CORE}, conf=${CONF}, iou=${IOU})..."
         ./bin/blueseal_detect \
             --backend rknn \
             --weights "$MODEL" \
             --source data/images/AA011900_1.png \
             --data data/data.yaml \
+            --conf "$CONF" \
+            --iou "$IOU" \
+            --npu_core "$NPU_CORE" \
             --patch \
             --patch_shape 640 640 \
             --patch_overlap 64 64 \
@@ -139,12 +158,14 @@ run_fp16() {
 run_cpu() {
     if [ -f "model/onnx/yolo26s_airesq.onnx" ]; then
         echo ""
-        echo "--> [3] 运行 OpenCV CPU 回退验证 (model/onnx/yolo26s_airesq.onnx)..."
+        echo "--> [3] 运行 OpenCV CPU 回退验证 (model/onnx/yolo26s_airesq.onnx, conf=${CONF}, iou=${IOU})..."
         ./bin/blueseal_detect \
             --backend opencv \
             --weights model/onnx/yolo26s_airesq.onnx \
             --source data/images/AA011900_1.png \
             --data data/data.yaml \
+            --conf "$CONF" \
+            --iou "$IOU" \
             --patch \
             --save_dir runs/opencv_patched \
             --save_txt

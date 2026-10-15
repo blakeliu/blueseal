@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(NOT OpenCV_FOUND)
+    find_dependency(OpenCV REQUIRED)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/bluesealTargets.cmake")
+check_required_components(blueseal)

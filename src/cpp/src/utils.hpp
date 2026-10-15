@@ -1,6 +1,7 @@
 #pragma once
 
-#include "types.hpp"
+#include "blueseal/export.hpp"
+#include "blueseal/types.hpp"
 
 #include <map>
 #include <string>
@@ -10,26 +11,25 @@
 namespace blueseal {
 
 // Resize and pad image while preserving aspect ratio
-LetterboxInfo letterbox(
+BLUESEAL_API LetterboxInfo letterbox(
     const cv::Mat& src,
     cv::Mat& dst,
     cv::Size target_size = cv::Size(640, 640),
     cv::Scalar pad_color = cv::Scalar(114, 114, 114)
 );
 
-// Standard greedy NMS supporting both IoU and IOS (Intersection Over Smaller) metrics
-std::vector<int> nms_boxes(
+// Standard greedy NMS using IoU metric
+BLUESEAL_API std::vector<int> nms_boxes(
     const std::vector<Box>& boxes,
     const std::vector<float>& scores,
-    float iou_thresh = 0.45f,
-    bool use_ios = false
+    float iou_thresh = 0.45f
 );
 
 // Load class names from data.yaml, class list txt, or default {0: "person"}
-std::map<int, std::string> load_class_names(const std::string& data_path = "");
+BLUESEAL_API std::map<int, std::string> load_class_names(const std::string& data_path = "");
 
 // Render bounding boxes, colored tags, and confidence scores onto BGR image
-cv::Mat draw_detections(
+BLUESEAL_API cv::Mat draw_detections(
     const cv::Mat& image,
     const std::vector<Detection>& detections,
     const std::map<int, std::string>& class_names,
@@ -37,7 +37,7 @@ cv::Mat draw_detections(
 );
 
 // Save detection bounding boxes in normalized YOLO txt format
-bool save_detections_txt(
+BLUESEAL_API bool save_detections_txt(
     const std::string& txt_path,
     const std::vector<Detection>& detections,
     int img_w,
@@ -45,7 +45,7 @@ bool save_detections_txt(
 );
 
 // Save structured summary to predictions.json matching predict.py schema
-bool save_predictions_json(
+BLUESEAL_API bool save_predictions_json(
     const std::string& json_path,
     const std::string& model_path,
     int total_images,
@@ -55,6 +55,6 @@ bool save_predictions_json(
 );
 
 // Collect images from single file path, directory, or wildcard pattern
-std::vector<std::string> collect_image_files(const std::string& source_path);
+BLUESEAL_API std::vector<std::string> collect_image_files(const std::string& source_path);
 
 }  // namespace blueseal

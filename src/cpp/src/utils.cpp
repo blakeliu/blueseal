@@ -64,8 +64,7 @@ LetterboxInfo letterbox(
 std::vector<int> nms_boxes(
     const std::vector<Box>& boxes,
     const std::vector<float>& scores,
-    float iou_thresh,
-    bool use_ios
+    float iou_thresh
 ) {
     if (boxes.empty()) {
         return {};
@@ -108,14 +107,8 @@ std::vector<int> nms_boxes(
             float inter = w * h;
 
             if (inter > 0.0f) {
-                float ovr;
-                if (use_ios) {
-                    float min_area = std::max(std::min(areas[i], areas[j]), 1e-6f);
-                    ovr = inter / min_area;
-                } else {
-                    float union_area = areas[i] + areas[j] - inter;
-                    ovr = inter / (union_area + 1e-6f);
-                }
+                float union_area = areas[i] + areas[j] - inter;
+                float ovr = inter / (union_area + 1e-6f);
 
                 if (ovr > iou_thresh) {
                     suppressed[j] = true;

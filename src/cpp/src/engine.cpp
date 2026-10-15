@@ -13,8 +13,7 @@ DetectionResult BaseInferenceEngine::predict_image_patched(
     int patch_w,
     int patch_h,
     int overlap_w,
-    int overlap_h,
-    bool use_ios
+    int overlap_h
 ) {
     int h_img = img_bgr.rows;
     int w_img = img_bgr.cols;
@@ -81,7 +80,7 @@ DetectionResult BaseInferenceEngine::predict_image_patched(
             c_scores.push_back(all_detections[idx].score);
         }
 
-        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh, use_ios);
+        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh);
         for (int k : keep) {
             merged_detections.push_back(all_detections[indices[k]]);
         }

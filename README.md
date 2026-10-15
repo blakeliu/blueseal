@@ -23,6 +23,7 @@ BlueSeal 是专为高分辨率大图、微小密集目标检测场景设计的�
   - [4.3 本地 PC (x86_64) 一键编译与测试 (`build_x64.sh`)](#43-本地-pc-x86_64-一键编译与测试-build_x64sh)
   - [4.4 开发板 (AArch64 / RK3588) 交叉编译与独立打包 (`build_aarch64.sh`)](#44-开发板-aarch64--rk3588-交叉编译与独立打包-build_aarch64sh)
   - [4.5 Python 与 C++17 精度对齐验证 (Verification)](#45-python-与-c17-精度对齐验证-verification)
+  - [4.6 动态链接库与第三方 Modern C++17 SDK (`libblueseal.so`)](#46-动态链接库与第三方-modern-c17-sdk-libbluesealso)
 - [5. 统一命令行入口 (Unified CLI)](#5-统一命令行入口-unified-cli)
 - [6. RKNN 目标硬件与量化模式说明](#6-rknn-目标硬件与量化模式说明)
 - [7. 项目工程结构](#7-项目工程结构)
@@ -240,23 +241,24 @@ bash build_x64.sh
 bash build_aarch64.sh --package
 ```
 
-打包产物 `build_aarch64/deploy_rk3588.tar.gz` 包含：
+打包产物 `build_aarch64/deploy_rk3588_yolo26.tar.gz` 包含：
 - `bin/blueseal_detect`: AArch64 架构高性能推理可执行程序
-- `lib/`: 嵌入式 OpenCV 4.5.4 与 Rockchip NPU `librknnrt.so` 运行库
+- `lib/`: `libblueseal.so` 动态库、嵌入式 OpenCV 4.5.4 与 Rockchip NPU `librknnrt.so` 运行库
+- `include/blueseal/`: 提供给第三方的 C++17 SDK 头文件
 - `model/rknn/`: `yolo26s_airesq_rk3588_i8.rknn`（INT8 量化版）与 `yolo26s_airesq_rk3588_fp16.rknn`（FP16 非量化版）
 - `data/`: 验证图像与配置
-- `run_demo.sh`: 一键运行脚本（支持 `./run_demo.sh [i8|fp16|all|cpu]`，根据时延与精度需求灵活选择）
+- `run_demo.sh`: 一键运行脚本（支持 `./run_demo.sh [模式] [置信度] [IoU] [NPU核心数]`，默认单核最高效）
 
 **部署至板端运行：**
 ```bash
-# 将压缩包推送到开发板（以 OrangePi 5 为例）
-scp build_aarch64/deploy_rk3588.tar.gz orangepi@<board-ip>:~/
+# 将压缩包推送到开发板（以 OrangePi 5 Pro 为例）
+scp build_aarch64/deploy_rk3588_yolo26.tar.gz orangepi@<board-ip>:~/
 
-# 在开发板上解压并运行（默认极速 INT8 量化，也可指定 fp16 或 all）
-ssh orangepi@<board-ip> 'tar -xzf deploy_rk3588.tar.gz && cd deploy_rk3588 && ./run_demo.sh i8'
+# 在开发板上解压并运行（默认推荐单核极速 INT8 量化，亦可指定 fp16 或 all）
+ssh orangepi@<board-ip> 'tar -xzf deploy_rk3588_yolo26.tar.gz && cd deploy_rk3588_yolo26 && ./run_demo.sh i8 0.25 0.45 1'
 ```
 
-> 详细的板端驱动检查、环境更新、NPU 性能定频及测试指南请参阅 [deploy.md](file:///home/tf/PycharmProjects/munitions/blueseal/deploy.md)。
+> 详细的板端驱动检查、环境更新、NPU 性能定频及单核/多核原理解析请参阅 [deploy.md](file:///home/tf/PycharmProjects/munitions/blueseal/deploy.md)。
 
 
 ### 4.5 Python 与 C++17 精度对齐验证 (Verification)
@@ -283,6 +285,34 @@ python tools/verify_cpp_vs_python.py
 - **最大置信度误差**: **`0.000000`**
 - **最大像素坐标误差**: **`0.00 px`**
 - **结论**: C++17 原生切片与跨框融合逻辑与 Python 官方实现达到 **100% 绝对等价对齐**。
+
+### 4.6 动态链接库与第三方 Modern C++17 SDK (`libblueseal.so`)
+
+`src/cpp` 提供面向第三方业务集成的动态链接库 `libblueseal.so`，具备以下现代化特性：
+- **纯粹的 Modern C++17 与 RAII 保证**：返回对象值语义结构 `blueseal::DetectionResult`，支持返回值优化（RVO），彻底杜绝手动 `free` 引起的内存泄露。
+- **Pimpl 编译期防火墙**：第三方调用方只需引入 `<blueseal/detector.hpp>`，底层 RKNN SDK 及硬件驱动完全私有化隔离。
+- **多输入源与切片自适应**：原生支持 `cv::Mat`、文件路径及裸内存 Buffer，通过 `InferOptions.enable_patch = true` 自动调度大图滑窗切片。
+- **集成示例**：完整第三方 CMake 与调用工程位于 `samples/cpp_demo/`。
+
+```cpp
+#include <blueseal/detector.hpp>
+#include <opencv2/opencv.hpp>
+
+// 初始化
+blueseal::InitOptions opt;
+opt.model_path = "model/onnx/yolo26s_airesq.onnx";
+blueseal::Detector detector(opt);
+
+// 读取图像并执行大图切片推理
+cv::Mat img = cv::imread("data/AIResQ/images/AA011900_1.png");
+blueseal::InferOptions infer_opt;
+infer_opt.enable_patch = true; // 开启高分辨率切片滑窗
+blueseal::DetectionResult result = detector.predict(img, infer_opt);
+
+// 渲染结果
+cv::Mat visual = detector.draw(img, result);
+cv::imwrite("result.png", visual);
+```
 
 ---
 

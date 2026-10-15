@@ -1,6 +1,6 @@
 #pragma once
 
-#include "types.hpp"
+#include "blueseal/types.hpp"
 
 #include <map>
 #include <string>
@@ -36,8 +36,7 @@ public:
         int patch_w = 640,
         int patch_h = 640,
         int overlap_w = 64,
-        int overlap_h = 64,
-        bool use_ios = false
+        int overlap_h = 64
     );
 
     const std::map<int, std::string>& class_names() const { return class_names_; }

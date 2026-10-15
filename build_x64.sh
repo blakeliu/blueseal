@@ -35,8 +35,11 @@ cmake --build "${BUILD_DIR}" -j"$(nproc)"
 ln -sf blueseal_detect "${BUILD_DIR}/predict_demo"
 
 echo ""
-echo "[Success] Build complete: ${BUILD_DIR}/blueseal_detect"
+echo "[Success] Build complete:"
+echo "  - Dynamic Library: ${BUILD_DIR}/libblueseal.so"
+echo "  - CLI Executable : ${BUILD_DIR}/blueseal_detect"
 file "${BUILD_DIR}/blueseal_detect"
+file "${BUILD_DIR}/libblueseal.so"
 
 if [[ "$1" == "--no-test" ]]; then
     exit 0

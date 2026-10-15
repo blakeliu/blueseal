@@ -89,6 +89,10 @@ runs/
 *.onnx
 *.rknn
 *.engine
+*.pt
+weights/
+model/
+sample_output.png
 calibration_data/
 dataset.txt
 

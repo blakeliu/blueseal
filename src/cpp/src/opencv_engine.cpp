@@ -8,9 +8,8 @@ namespace blueseal {
 
 OpenCvEngine::OpenCvEngine(
     std::map<int, std::string> class_names,
-    int imgsz,
-    bool use_cuda
-) : BaseInferenceEngine(std::move(class_names), imgsz), use_cuda_(use_cuda) {}
+    int imgsz
+) : BaseInferenceEngine(std::move(class_names), imgsz) {}
 
 bool OpenCvEngine::load(const std::string& model_path) {
     model_path_ = model_path;
@@ -21,13 +20,8 @@ bool OpenCvEngine::load(const std::string& model_path) {
             return false;
         }
 
-        if (use_cuda_) {
-            net_.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
-            net_.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA);
-        } else {
-            net_.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-            net_.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-        }
+        net_.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
+        net_.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
         return true;
     } catch (const std::exception& e) {
         std::cerr << "[Error] Exception while loading ONNX model: " << e.what() << "\n";
@@ -234,7 +228,7 @@ DetectionResult OpenCvEngine::predict_image(
             c_scores.push_back(candidates[idx].score);
         }
 
-        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh, false);
+        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh);
         for (int k : keep) {
             final_detections.push_back(candidates[indices[k]]);
         }

@@ -34,9 +34,10 @@ struct RknnEngine::Impl {
     }
 };
 
-RknnEngine::RknnEngine(std::map<int, std::string> class_names, int imgsz)
+RknnEngine::RknnEngine(std::map<int, std::string> class_names, int imgsz, int npu_core)
     : BaseInferenceEngine(std::move(class_names), imgsz),
-      pimpl_(std::make_unique<Impl>()) {}
+      pimpl_(std::make_unique<Impl>()),
+      npu_core_(npu_core) {}
 
 RknnEngine::~RknnEngine() = default;
 
@@ -64,6 +65,35 @@ bool RknnEngine::load(const std::string& model_path) {
         std::cerr << "[Note] If running on x86_64 PC, ensure connected board with rknn_server is active via ADB,\n"
                   << "       or run with --backend opencv for local ONNX inference.\n";
         return false;
+    }
+
+    // Set NPU Core Mask for RK3588 multi-core acceleration
+    rknn_core_mask mask = RKNN_NPU_CORE_AUTO;
+    if (npu_core_ == 1) {
+        mask = RKNN_NPU_CORE_0;
+    } else if (npu_core_ == 2) {
+        mask = RKNN_NPU_CORE_0_1;
+    } else if (npu_core_ == 3 || npu_core_ >= 7) {
+        mask = RKNN_NPU_CORE_0_1_2;
+    } else if (npu_core_ == 0xffff) {
+        mask = RKNN_NPU_CORE_ALL;
+    } else if (npu_core_ == 0) {
+        mask = RKNN_NPU_CORE_AUTO;
+    } else {
+        mask = static_cast<rknn_core_mask>(npu_core_);
+    }
+
+    if (mask != RKNN_NPU_CORE_AUTO) {
+        int ret_mask = rknn_set_core_mask(pimpl_->ctx, mask);
+        if (ret_mask == RKNN_SUCC) {
+            std::cout << "[Info] RKNN NPU Core Mask set successfully: "
+                      << (mask == RKNN_NPU_CORE_0_1_2 ? "RKNN_NPU_CORE_0_1_2 (Triple-Core)" :
+                          mask == RKNN_NPU_CORE_0_1 ? "RKNN_NPU_CORE_0_1 (Dual-Core)" :
+                          mask == RKNN_NPU_CORE_0 ? "RKNN_NPU_CORE_0 (Single-Core)" : "Custom")
+                      << " (mask=" << static_cast<int>(mask) << ")\n";
+        } else {
+            std::cerr << "[Warning] Failed to set RKNN core mask (ret=" << ret_mask << ")\n";
+        }
     }
 
     ret = rknn_query(pimpl_->ctx, RKNN_QUERY_IN_OUT_NUM, &(pimpl_->io_num), sizeof(pimpl_->io_num));
@@ -317,7 +347,7 @@ DetectionResult RknnEngine::predict_image(
             c_scores.push_back(candidates[idx].score);
         }
 
-        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh, false);
+        std::vector<int> keep = nms_boxes(c_boxes, c_scores, iou_thresh);
         for (int k : keep) {
             final_detections.push_back(candidates[indices[k]]);
         }
@@ -339,9 +369,10 @@ DetectionResult RknnEngine::predict_image(
 // RKNN backend disabled fallback stub
 struct RknnEngine::Impl {};
 
-RknnEngine::RknnEngine(std::map<int, std::string> class_names, int imgsz)
+RknnEngine::RknnEngine(std::map<int, std::string> class_names, int imgsz, int npu_core)
     : BaseInferenceEngine(std::move(class_names), imgsz),
-      pimpl_(std::make_unique<Impl>()) {}
+      pimpl_(std::make_unique<Impl>()),
+      npu_core_(npu_core) {}
 
 RknnEngine::~RknnEngine() = default;
 

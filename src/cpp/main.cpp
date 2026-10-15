@@ -1,7 +1,7 @@
-#include "types.hpp"
+#include "blueseal/detector.hpp"
+#include "blueseal/types.hpp"
+#include "blueseal/version.hpp"
 #include "utils.hpp"
-#include "opencv_engine.hpp"
-#include "rknn_engine.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -24,15 +24,15 @@ static void print_usage(const char* prog) {
               << "  --imgsz <int>           Inference input dimension (default: 640)\n"
               << "  --conf <float>          Confidence threshold (default: 0.25)\n"
               << "  --iou <float>           NMS IoU threshold (default: 0.45)\n"
+              << "  --npu_core <int|auto>   RKNN NPU core count: 1, 2, 3, auto (default: 1 for RK3588 Core0 single core)\n"
               << "  --patch                 Enable high-resolution patched sliding-window inference\n"
               << "  --patch_shape <w> <h>   Crop window width and height (default: 640 640)\n"
               << "  --patch_overlap <w> <h> Overlap width and height (default: 64 64)\n"
-              << "  --use_ios               Use Intersection-Over-Smaller (IOS) metric in patched NMS\n"
-              << "  --cuda                  Use CUDA for OpenCV DNN backend\n"
               << "  --save_dir <path>       Directory to save visualizations and reports (default: runs/det/predict_cpp)\n"
               << "  --save_txt              Save detection bounding boxes to label txt files\n"
               << "  --no_json               Do not save predictions.json\n"
               << "  --max_images <int>      Maximum number of images to infer\n"
+              << "  -v, --version           Print BlueSeal library version\n"
               << "  -h, --help              Show this help message\n";
 }
 
@@ -44,11 +44,10 @@ int main(int argc, char** argv) {
     int imgsz = 640;
     float conf = 0.25f;
     float iou = 0.45f;
+    int npu_core = 1; // Default 1 (Single-core Core0) for lowest latency in sequential inference
     bool patch = false;
     int patch_w = 640, patch_h = 640;
     int overlap_w = 64, overlap_h = 64;
-    bool use_ios = false;
-    bool use_cuda = false;
     std::string save_dir = "runs/det/predict_cpp";
     bool save_txt = false;
     bool save_json = true;
@@ -70,6 +69,15 @@ int main(int argc, char** argv) {
             conf = std::stof(argv[++i]);
         } else if (arg == "--iou" && i + 1 < argc) {
             iou = std::stof(argv[++i]);
+        } else if (arg == "--npu_core" && i + 1 < argc) {
+            std::string core_val = argv[++i];
+            if (core_val == "auto" || core_val == "0") {
+                npu_core = 0;
+            } else if (core_val == "all") {
+                npu_core = 0xffff;
+            } else {
+                npu_core = std::stoi(core_val);
+            }
         } else if (arg == "--patch") {
             patch = true;
         } else if (arg == "--patch_shape" && i + 2 < argc) {
@@ -78,10 +86,6 @@ int main(int argc, char** argv) {
         } else if (arg == "--patch_overlap" && i + 2 < argc) {
             overlap_w = std::stoi(argv[++i]);
             overlap_h = std::stoi(argv[++i]);
-        } else if (arg == "--use_ios") {
-            use_ios = true;
-        } else if (arg == "--cuda") {
-            use_cuda = true;
         } else if (arg == "--save_dir" && i + 1 < argc) {
             save_dir = argv[++i];
         } else if (arg == "--save_txt") {
@@ -90,6 +94,9 @@ int main(int argc, char** argv) {
             save_json = false;
         } else if (arg == "--max_images" && i + 1 < argc) {
             max_images = std::stoi(argv[++i]);
+        } else if (arg == "-v" || arg == "--version") {
+            std::cout << "BlueSeal Detector SDK Version: " << blueseal::Detector::version() << "\n";
+            return 0;
         } else if (arg == "-h" || arg == "--help") {
             print_usage(argv[0]);
             return 0;
@@ -98,62 +105,25 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Resolve weights path
-    fs::path weights_path(weights);
-    if (!fs::exists(weights_path)) {
-        // Fallback candidates
-        std::vector<std::string> fallbacks = {
-            "model/onnx/yolo26s_airesq.onnx",
-            "model/onnx/yolo26s.onnx",
-            "model/rknn/yolo26s_airesq_rk3588_i8.rknn",
-            "weights/yolo26s.onnx"
-        };
-        for (const auto& fb : fallbacks) {
-            if (fs::exists(fb)) {
-                std::cout << "[Warning] '" << weights << "' not found, falling back to '" << fb << "'\n";
-                weights_path = fb;
-                break;
-            }
-        }
-    }
-
-    if (!fs::exists(weights_path)) {
-        std::cerr << "[Error] Model file not found: " << weights << "\n";
-        return 1;
-    }
-
-    // Resolve backend
+    // Resolve BackendType
     blueseal::BackendType backend = blueseal::BackendType::AUTO;
-    std::string ext = weights_path.extension().string();
     if (backend_str == "opencv") {
         backend = blueseal::BackendType::OPENCV;
     } else if (backend_str == "rknn") {
         backend = blueseal::BackendType::RKNN;
-    } else {
-        if (ext == ".rknn") {
-            backend = blueseal::BackendType::RKNN;
-        } else {
-            backend = blueseal::BackendType::OPENCV;
-        }
     }
 
-    // Load class names
-    auto class_names = blueseal::load_class_names(data_file);
+    // Initialize BlueSeal Detector via Modern C++ API
+    blueseal::InitOptions init_opts;
+    init_opts.model_path = weights;
+    init_opts.backend = backend;
+    init_opts.data_yaml_path = data_file;
+    init_opts.imgsz = imgsz;
+    init_opts.npu_core = npu_core;
 
-    // Instantiate engine
-    std::unique_ptr<blueseal::BaseInferenceEngine> engine;
-    if (backend == blueseal::BackendType::OPENCV) {
-        engine = std::make_unique<blueseal::OpenCvEngine>(class_names, imgsz, use_cuda);
-    } else {
-        engine = std::make_unique<blueseal::RknnEngine>(class_names, imgsz);
-    }
-
-    std::cout << "--> Initializing inference backend: "
-              << (backend == blueseal::BackendType::OPENCV ? "OPENCV (ONNX)" : "RKNN")
-              << " with weights: " << weights_path.string() << "\n";
-
-    if (!engine->load(weights_path.string())) {
-        std::cerr << "[Error] Failed to initialize backend with weights: " << weights_path << "\n";
+    blueseal::Detector detector(init_opts);
+    if (!detector.is_valid()) {
+        std::cerr << "[Error] Failed to initialize detector: " << detector.last_error() << "\n";
         return 1;
     }
 
@@ -174,16 +144,31 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "=================================================================\n";
-    std::cout << "🔍 Running YOLO Defect Detection Inference (C++17)\n";
-    std::cout << "  - Backend:      " << (backend == blueseal::BackendType::OPENCV ? "OPENCV" : "RKNN")
-              << " (" << weights_path.filename().string() << ")\n";
+    std::cout << "🔍 Running YOLO Defect Detection Inference (C++17 Shared SDK)\n";
+    std::cout << "  - SDK Version:  " << blueseal::Detector::version() << "\n";
+    std::cout << "  - Weights:      " << weights << "\n";
+    std::cout << "  - Backend:      " << (backend == blueseal::BackendType::OPENCV ? "OPENCV" : "RKNN") << "\n";
+    if (backend == blueseal::BackendType::RKNN || backend_str == "auto") {
+        std::cout << "  - NPU Cores:    " << (npu_core == 0 ? "AUTO" : std::to_string(npu_core)) << "\n";
+    }
     std::cout << "  - Images:       " << image_files.size() << "\n";
     std::cout << "  - Conf Thresh:  " << conf << "\n";
+    std::cout << "  - IoU Thresh:   " << iou << "\n";
     std::cout << "  - Patch Mode:   " << (patch ? "True" : "False")
               << " (shape=(" << patch_w << ", " << patch_h << "), overlap=(" << overlap_w << ", " << overlap_h << "))\n";
     std::cout << "  - Output Dir:   " << fs::absolute(save_dir).string() << "\n";
     std::cout << "=================================================================\n";
 
+    blueseal::InferOptions infer_opts;
+    infer_opts.conf_thresh = conf;
+    infer_opts.iou_thresh = iou;
+    infer_opts.enable_patch = patch;
+    infer_opts.patch_w = patch_w;
+    infer_opts.patch_h = patch_h;
+    infer_opts.overlap_w = overlap_w;
+    infer_opts.overlap_h = overlap_h;
+
+    const auto& class_names = detector.class_names();
     std::vector<std::pair<std::string, blueseal::DetectionResult>> all_results;
     std::map<std::string, int> defect_counts;
     for (const auto& [cid, cname] : class_names) {
@@ -200,25 +185,17 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        blueseal::DetectionResult res;
-        if (patch) {
-            res = engine->predict_image_patched(
-                im, conf, iou, patch_w, patch_h, overlap_w, overlap_h, use_ios
-            );
-        } else {
-            res = engine->predict_image(im, conf, iou);
-        }
-
+        // Modern C++ predict call returning DetectionResult
+        blueseal::DetectionResult res = detector.predict(im, infer_opts);
         total_infer_time_ms += res.inference_time_ms;
 
         // Count defect classes
         for (const auto& det : res.detections) {
-            std::string cname = det.class_name;
-            defect_counts[cname]++;
+            defect_counts[det.class_name]++;
         }
 
         // Draw and save visualization
-        cv::Mat annotated = blueseal::draw_detections(im, res.detections, class_names, conf);
+        cv::Mat annotated = detector.draw(im, res, conf);
         fs::path p(img_path);
         std::string out_img_path = (fs::path(save_dir) / p.filename()).string();
         cv::imwrite(out_img_path, annotated);
@@ -255,7 +232,7 @@ int main(int argc, char** argv) {
         std::string json_path = (fs::path(save_dir) / "predictions.json").string();
         blueseal::save_predictions_json(
             json_path,
-            weights_path.string(),
+            weights,
             static_cast<int>(image_files.size()),
             avg_latency,
             defect_counts,

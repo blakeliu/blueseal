@@ -10,8 +10,7 @@ class OpenCvEngine : public BaseInferenceEngine {
 public:
     explicit OpenCvEngine(
         std::map<int, std::string> class_names = {{0, "person"}},
-        int imgsz = 640,
-        bool use_cuda = false
+        int imgsz = 640
     );
 
     ~OpenCvEngine() override = default;
@@ -26,7 +25,6 @@ public:
 
 private:
     cv::dnn::Net net_;
-    bool use_cuda_{false};
 };
 
 }  // namespace blueseal
