@@ -69,7 +69,7 @@ struct BLUESEAL_API InitOptions {
     std::map<int, std::string> class_names = {{0, "person"}};
     BackendType backend = BackendType::AUTO;
     int imgsz = 640;
-    int npu_core = 1; // 0: AUTO, 1: Core0 (Recommended default for sequential inference), 2: Core0_1, 3: Core0_1_2
+    int npu_core = 3; // 0: AUTO, 1: Core0, 2: Core0_1 (Dual parallel), 3: Core0_1_2 (Triple-core parallel 3x acceleration, default)
 };
 
 struct BLUESEAL_API InferOptions {

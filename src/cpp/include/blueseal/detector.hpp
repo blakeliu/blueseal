@@ -26,7 +26,7 @@ public:
         BackendType backend = BackendType::AUTO,
         const std::string& data_yaml_path = "",
         int imgsz = 640,
-        int npu_core = 1
+        int npu_core = 3
     );
     ~Detector();
 

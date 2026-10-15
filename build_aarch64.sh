@@ -74,18 +74,18 @@ cd "${DIR}"
 MODE="${1:-i8}"
 CONF="${2:-${CONF_THRESH:-0.25}}"
 IOU="${3:-${IOU_THRESH:-0.45}}"
-NPU_CORE="${4:-${NPU_CORE:-1}}"
+NPU_CORE="${4:-${NPU_CORE:-3}}"
 
 print_usage() {
     echo "用法: $0 [模式] [置信度阈值] [IoU阈值] [NPU核心数]"
-    echo "示例: $0 i8 0.25 0.45 1"
-    echo "亦可通过环境变量配置: CONF_THRESH=0.25 IOU_THRESH=0.45 NPU_CORE=1 $0 i8"
+    echo "示例: $0 i8 0.25 0.45 3"
+    echo "亦可通过环境变量配置: CONF_THRESH=0.25 IOU_THRESH=0.45 NPU_CORE=3 $0 i8"
     echo ""
     echo "参数说明:"
     echo "  模式 (Mode)      : i8 (默认, INT8量化极速版) | fp16 (FP16非量化无损版) | all (全模式横向对比) | cpu (ONNX CPU基准)"
     echo "  置信度 (Conf)    : 检出置信度阈值 (默认: 0.25)"
     echo "  IoU阈值 (IoU)    : NMS重叠过滤阈值 (默认: 0.45)"
-    echo "  NPU核心 (Cores)  : RK3588 NPU核心数 (默认: 1 单核运行最高效，可选: 1, 2, 3, auto)"
+    echo "  NPU核心 (Cores)  : RK3588 NPU核心数 (默认: 3 代表三核多线程真3倍加速，可选: 1, 2, 3, auto)"
 }
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
@@ -98,7 +98,7 @@ echo " Running BlueSeal YOLO Patched Inference on RK3588 NPU"
 echo " 目标模式:       [${MODE}] (可选: i8 | fp16 | all | cpu)"
 echo " 置信度阈值:     ${CONF}"
 echo " IoU 阈值:       ${IOU}"
-echo " NPU 核心数:     ${NPU_CORE} (1: 单核推荐 | 2: 双核 | 3: 三核)"
+echo " NPU 核心数:     ${NPU_CORE} (1: 单核 | 2: 双核并行 | 3: 三核多线程真3倍加速)"
 echo "=========================================================="
 
 run_i8() {

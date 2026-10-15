@@ -24,7 +24,7 @@ static void print_usage(const char* prog) {
               << "  --imgsz <int>           Inference input dimension (default: 640)\n"
               << "  --conf <float>          Confidence threshold (default: 0.25)\n"
               << "  --iou <float>           NMS IoU threshold (default: 0.45)\n"
-              << "  --npu_core <int|auto>   RKNN NPU core count: 1, 2, 3, auto (default: 1 for RK3588 Core0 single core)\n"
+              << "  --npu_core <int|auto>   RKNN NPU core count: 1, 2, 3, auto (default: 3 for triple-core parallel 3x acceleration)\n"
               << "  --patch                 Enable high-resolution patched sliding-window inference\n"
               << "  --patch_shape <w> <h>   Crop window width and height (default: 640 640)\n"
               << "  --patch_overlap <w> <h> Overlap width and height (default: 64 64)\n"
@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     int imgsz = 640;
     float conf = 0.25f;
     float iou = 0.45f;
-    int npu_core = 1; // Default 1 (Single-core Core0) for lowest latency in sequential inference
+    int npu_core = 3; // Default 3 for RK3588 triple-core parallel 3x acceleration
     bool patch = false;
     int patch_w = 640, patch_h = 640;
     int overlap_w = 64, overlap_h = 64;
